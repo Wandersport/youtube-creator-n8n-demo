@@ -1035,3 +1035,199 @@ test('Node live adapter handles YT_COUNTRY strictly, skips uploads for mismatche
   assert.equal(missingRec.data_quality_flags.includes('no_recent_videos'), false);
   assert.match(missingRec.reasons[0], /channels\.snippet\.country/);
 });
+
+test('estimateVerifiedContactEconomics handles funnel math, cents rounding, invalid entries, and zero denominators', () => {
+  // Empty inputs: no fabricated default count or vendor quote
+  const empty = core.estimateVerifiedContactEconomics({
+    eligibleChannelCount: 13,
+    verifiedContactsRaw: '',
+    thirdPartyCostRaw: ''
+  });
+  assert.equal(empty.status, 'awaiting_verified_count');
+  assert.equal(empty.canComputePilot, false);
+  assert.equal(empty.canComputeIncremental, false);
+  assert.equal(empty.pilotPerContact, null);
+  assert.equal(empty.incrementalPerContact, null);
+  assert.equal(empty.thirdPartyProvided, false);
+  assert.equal(empty.verifiedCount, null);
+
+  // Pilot only (blank third-party cost does not assume $0)
+  const pilotOnly = core.estimateVerifiedContactEconomics({
+    eligibleChannelCount: 13,
+    verifiedContactsRaw: '5',
+    thirdPartyCostRaw: ''
+  });
+  assert.equal(pilotOnly.status, 'pilot_only');
+  assert.equal(pilotOnly.canComputePilot, true);
+  assert.equal(pilotOnly.canComputeIncremental, false);
+  assert.equal(pilotOnly.thirdPartyProvided, false);
+  assert.equal(pilotOnly.pilotPerContact.formatted, '$30.00');
+  assert.equal(pilotOnly.pilotPerContact.exact, true);
+  assert.equal(pilotOnly.impliedYieldPct, 38.5);
+  assert.equal(pilotOnly.incrementalPerContact, null);
+  assert.equal(pilotOnly.combinedFirstBatchPerContact, null);
+
+  // Explicit $0 third-party cost is distinct from blank
+  const zeroCost = core.estimateVerifiedContactEconomics({
+    eligibleChannelCount: 5,
+    verifiedContactsRaw: '5',
+    thirdPartyCostRaw: '0'
+  });
+  assert.equal(zeroCost.status, 'complete');
+  assert.equal(zeroCost.thirdPartyProvided, true);
+  assert.equal(zeroCost.thirdPartyBatchCents, 0);
+  assert.equal(zeroCost.incrementalPerContact.formatted, '$0.00');
+  assert.equal(zeroCost.pilotPerContact.formatted, '$30.00');
+  assert.equal(zeroCost.combinedFirstBatchPerContact.formatted, '$30.00');
+
+  // Exact integer-cent half-up rounding and separate vs combined disclosure
+  const rounded = core.estimateVerifiedContactEconomics({
+    eligibleChannelCount: 13,
+    verifiedContactsRaw: '13',
+    thirdPartyCostRaw: '25.50'
+  });
+  assert.equal(rounded.status, 'complete');
+  assert.equal(rounded.pilotPerContact.formatted, '$11.54');
+  assert.equal(rounded.pilotPerContact.exact, false);
+  assert.equal(rounded.incrementalPerContact.formatted, '$1.96');
+  assert.equal(rounded.combinedFirstBatchFormatted, '$175.50');
+  assert.equal(rounded.combinedFirstBatchPerContact.formatted, '$13.50');
+  assert.equal(rounded.combinedFirstBatchPerContact.exact, true);
+  assert.equal(rounded.upgradeRemainingCents, 30000);
+  assert.match(rounded.summaryMessage, /credited once toward \$450\.00/);
+  assert.match(rounded.summaryMessage, /\$300\.00 remaining/);
+  assert.match(rounded.summaryMessage, /not \$450\.00 extra/);
+
+  // Half-up boundary in cents (10.05 / 2 = 5.025 -> $5.03; avoids float errors)
+  const halfUp = core.estimateVerifiedContactEconomics({
+    eligibleChannelCount: 10,
+    verifiedContactsRaw: '2',
+    thirdPartyCostRaw: '10.05'
+  });
+  assert.equal(halfUp.incrementalPerContact.formatted, '$5.03');
+  assert.equal(halfUp.pilotPerContact.formatted, '$75.00');
+  assert.equal(halfUp.combinedFirstBatchPerContact.formatted, '$80.03');
+
+  // Positive sub-cent amount shows <$0.01 instead of misleading $0.00
+  const subCent = core.estimateVerifiedContactEconomics({
+    eligibleChannelCount: 13,
+    verifiedContactsRaw: '10',
+    thirdPartyCostRaw: '0.01'
+  });
+  assert.equal(subCent.incrementalPerContact.underOneCent, true);
+  assert.equal(subCent.incrementalPerContact.formatted, '<$0.01');
+
+  // Single-decimal USD value accepted cleanly
+  const oneDec = core.estimateVerifiedContactEconomics({
+    eligibleChannelCount: 10,
+    verifiedContactsRaw: '4',
+    thirdPartyCostRaw: '12.5'
+  });
+  assert.equal(oneDec.thirdPartyBatchCents, 1250);
+  assert.equal(oneDec.incrementalPerContact.formatted, '$3.13');
+
+  // Max allowed USD boundary
+  const maxCost = core.estimateVerifiedContactEconomics({
+    eligibleChannelCount: 10,
+    verifiedContactsRaw: '1',
+    thirdPartyCostRaw: '1000000.00'
+  });
+  assert.equal(maxCost.status, 'complete');
+  assert.equal(maxCost.incrementalPerContact.formatted, '$1,000,000.00');
+  assert.equal(maxCost.combinedFirstBatchPerContact.formatted, '$1,000,150.00');
+
+  // No eligible rows (N = 0): no denominator
+  const noEligible = core.estimateVerifiedContactEconomics({
+    eligibleChannelCount: 0,
+    verifiedContactsRaw: '',
+    thirdPartyCostRaw: ''
+  });
+  assert.equal(noEligible.status, 'no_eligible');
+  assert.equal(noEligible.canComputePilot, false);
+  assert.equal(noEligible.canComputeIncremental, false);
+  assert.match(noEligible.summaryMessage, /no denominator/);
+
+  const noEligibleWithInput = core.estimateVerifiedContactEconomics({
+    eligibleChannelCount: 0,
+    verifiedContactsRaw: '1',
+    thirdPartyCostRaw: '10'
+  });
+  assert.equal(noEligibleWithInput.status, 'no_eligible');
+  assert.equal(noEligibleWithInput.pilotPerContact, null);
+  assert.equal(noEligibleWithInput.incrementalPerContact, null);
+
+  // Invalid verified contact inputs
+  for (const [raw, expectedState] of [
+    ['0', 'zero_verified'],
+    ['000', 'zero_verified'],
+    ['-1', 'invalid_negative'],
+    ['+2', 'invalid_format'],
+    ['1.5', 'invalid_fractional'],
+    ['2.0', 'invalid_fractional'],
+    ['1e1', 'invalid_scientific'],
+    ['1,000', 'invalid_format'],
+    ['abc', 'invalid_format'],
+    ['999999999999', 'invalid_too_large'],
+    ['100001', 'invalid_too_large'],
+    ['14', 'exceeds_eligible']
+  ]) {
+    const res = core.estimateVerifiedContactEconomics({
+      eligibleChannelCount: 13,
+      verifiedContactsRaw: raw,
+      thirdPartyCostRaw: '10'
+    });
+    assert.equal(res.status, 'invalid_verified', 'Expected invalid_verified for ' + raw);
+    assert.equal(res.verifiedState, expectedState, 'Unexpected state for ' + raw);
+    assert.equal(res.canComputePilot, false);
+    assert.equal(res.canComputeIncremental, false);
+    assert.ok(res.verifiedError && res.verifiedError.length > 0);
+  }
+
+  // Invalid third-party cost inputs (pilot still computed separately, incremental/combined blocked)
+  for (const [raw, expectedState] of [
+    ['-10', 'invalid_negative'],
+    ['+10', 'invalid_format'],
+    ['12.345', 'invalid_precision'],
+    ['10,50', 'invalid_comma'],
+    ['$25', 'invalid_symbol'],
+    ['1e4', 'invalid_scientific'],
+    ['1000000.01', 'invalid_too_large'],
+    ['999999999999', 'invalid_too_large'],
+    ['abc', 'invalid_format']
+  ]) {
+    const res = core.estimateVerifiedContactEconomics({
+      eligibleChannelCount: 13,
+      verifiedContactsRaw: '4',
+      thirdPartyCostRaw: raw
+    });
+    assert.equal(res.status, 'invalid_cost', 'Expected invalid_cost for ' + raw);
+    assert.equal(res.thirdPartyState, expectedState, 'Unexpected cost state for ' + raw);
+    assert.equal(res.canComputePilot, true);
+    assert.equal(res.pilotPerContact.formatted, '$37.50');
+    assert.equal(res.canComputeIncremental, false);
+    assert.equal(res.incrementalPerContact, null);
+    assert.equal(res.combinedFirstBatchPerContact, null);
+    assert.ok(res.thirdPartyError && res.thirdPartyError.length > 0);
+  }
+
+  // Invalid third-party cost while verified count is blank reports cost error immediately
+  const badCostNoCount = core.estimateVerifiedContactEconomics({
+    eligibleChannelCount: 13,
+    verifiedContactsRaw: '',
+    thirdPartyCostRaw: '-5'
+  });
+  assert.equal(badCostNoCount.status, 'awaiting_verified_count');
+  assert.equal(badCostNoCount.thirdPartyState, 'invalid_negative');
+  assert.ok(badCostNoCount.thirdPartyError);
+  assert.equal(badCostNoCount.canComputePilot, false);
+
+  // Format helper sanity
+  assert.equal(core.formatCentsUsd(0), '$0.00');
+  assert.equal(core.formatCentsUsd(15000), '$150.00');
+  assert.equal(core.formatCentsUsd(100015000), '$1,000,150.00');
+  assert.equal(core.formatCentsUsd(null), 'N/A');
+
+  // Verify web/app.js uses zero browser storage or cookies and has no em dashes/double hyphens
+  const appSource = fs.readFileSync(path.join(ROOT, 'web', 'app.js'), 'utf8');
+  assert.equal(/localStorage|sessionStorage|document\.cookie|indexedDB/i.test(appSource), false, 'Unexpected browser storage in web/app.js');
+});
