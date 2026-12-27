@@ -1,5 +1,7 @@
 # YouTube Creator Discovery Workbench (n8n Pilot Proof)
 
+[Watch the 54-second walkthrough](https://wandersport.github.io/ws100-tools/youtube-creator-demo/tour.mp4) · [English captions](web/tour.vtt). The silent recording shows the country filter, duplicate replay and a simulated service failure.
+
 [Open the interactive demo](https://wandersport.github.io/ws100-tools/youtube-creator-demo/). Try the High engagement filter, inspect one excluded channel, then simulate a Sheets append and replay the same batch. The replay should add zero rows. No account or API key is needed.
 
 An offline working proof prepared by Daniel for the $150 pilot (up to 100 channels, credited toward the $450 full engagement, delivered in 5 to 7 working days once scope and access are agreed). No performance guarantees, no scraped email addresses, no personal data, and no real creator contact details are included.
