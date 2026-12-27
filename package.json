@@ -1,0 +1,14 @@
+{
+  "name": "youtube-creator-n8n-demo",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Offline synthetic creator discovery workbench, native n8n workflow JSON, and dry-run-by-default Node YouTube Data API v3 adapter.",
+  "scripts": {
+    "test": "node --test test/suite.test.js",
+    "dry-run": "node src/live-adapter.js",
+    "qa:browser": "node qa/browser-qa.mjs"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}
