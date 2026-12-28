@@ -457,8 +457,9 @@ test('file parity, offline hygiene, no em dashes or double hyphens in prose, and
   const htmlNoComments = html.replace(/<!--[\s\S]*?-->/g, '');
   assert.equal(htmlNoComments.includes('--'), false, 'Found double hyphen in web/index.html body');
 
-  // Offline web checks: no http:// or https:// resource URLs in html/css
-  assert.equal(/(href|src)=["']https?:\/\//i.test(html), false, 'Found external href/src in web/index.html');
+  // Explicit navigation is allowed. Loading the demo must not fetch remote assets.
+  const resources = htmlNoComments.replace(/<a\s[^>]*>/gi, '');
+  assert.equal(/\b(?:href|src|srcset|poster)\s*=\s*["']?(?:https?:)?\/\//i.test(resources), false, 'Found external resource in web/index.html');
   assert.equal(/url\(["']?https?:\/\//i.test(css), false, 'Found external CSS url() in web/styles.css');
 
   // No obsolete quota unit assumptions anywhere in source, UI, workflow, or docs
